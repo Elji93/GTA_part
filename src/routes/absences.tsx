@@ -41,6 +41,23 @@ import { JournalCompteurs, ParametresJoursFeries } from "@/components/gta/admini
 import { GestionDelegations } from "@/components/gta/gestion-delegations";
 import { HistoriqueAbsences } from "@/components/gta/historique-absences";
 import { ResumeFiche, type OngletFiche } from "@/components/gta/resume-fiche";
+import { FeuilleATraiter, FeuilleDeTemps } from "@/components/gta/feuille-temps";
+import {
+  HistoriqueHeures,
+  ParametresHeures,
+  VariablesPaie,
+} from "@/components/gta/administration-heures";
+import {
+  entreeHistorique,
+  envoyerFeuille,
+  feuillesATraiter,
+  modifierBrouillon,
+  modifierEtValider,
+  refuserFeuille,
+  validerFeuille,
+  type ActionHistorique,
+  type FeuilleTemps,
+} from "@/lib/temps/feuilles";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Toaster } from "@/components/ui/sonner";
 import { ClocheNotifications } from "@/components/gta/notifications";
@@ -77,7 +94,12 @@ import {
   peutTraiterAvecDelegation,
 } from "@/lib/absences/delegations";
 import { changementsCompteurs, type EntreeJournal } from "@/lib/absences/journal-compteurs";
-import { cleNotification, notificationsDe, type Notification } from "@/lib/absences/notifications";
+import {
+  cleNotification,
+  notificationsDe,
+  notificationsFeuilles,
+  type Notification,
+} from "@/lib/absences/notifications";
 import { retirerSolidariteRtt } from "@/lib/absences/solidarite";
 import {
   LIBELLES_ROLE,
@@ -211,6 +233,7 @@ type Selection = { idPersonne: string; debut: string; fin: string };
 type Echelle = "semaine" | "mois" | "annee";
 const ONGLETS_FICHE: { valeur: OngletFiche; libelle: string }[] = [
   { valeur: "calendrier", libelle: "Calendrier" },
+  { valeur: "heures", libelle: "Heures" },
   { valeur: "demandes", libelle: "Demandes" },
   { valeur: "compteurs", libelle: "Compteurs" },
   { valeur: "historique", libelle: "Historique" },
@@ -420,9 +443,23 @@ function EspaceAbsences() {
   const parIdMap = new Map(collaborateurs.map((c) => [c.id, c]));
   const aTraiter = demandesATraiter(utilisateur, donnees.absences, parIdMap, peutTraiter);
 
-  // Notifications (D26) : décisions sur mes demandes, et demandes que je dois traiter.
+  // Feuilles de temps en attente que cet utilisateur peut valider (manager, délégataire ou RH, D34).
+  const aTraiterFeuilles = feuillesATraiter(donnees.feuillesTemps, parIdMap, (p) =>
+    peutTraiter(utilisateur, p),
+  );
+
+  // Notifications (D26) : décisions sur mes demandes et mes heures, et ce que je dois traiter.
   const lues = new Set(donnees.notificationsLues[utilisateur.id] ?? []);
-  const notifications = notificationsDe(utilisateur.id, donnees.absences, aTraiter, parIdMap, lues);
+  const notifications = [
+    ...notificationsDe(utilisateur.id, donnees.absences, aTraiter, parIdMap, lues),
+    ...notificationsFeuilles(
+      utilisateur.id,
+      donnees.feuillesTemps,
+      aTraiterFeuilles,
+      parIdMap,
+      lues,
+    ),
+  ];
   const nonLues = new Set(notifications.map((n) => n.cle));
   const marquerLues = (cles: string[]) =>
     modifier((d) => ({
@@ -491,6 +528,23 @@ function EspaceAbsences() {
     });
   }
 
+  /** Enregistre une feuille de temps et, si besoin, la ligne d'historique (RH seulement). */
+  const enregistrerFeuille = (
+    avant: FeuilleTemps,
+    apres: FeuilleTemps,
+    action: ActionHistorique | null,
+  ) =>
+    modifier((d) => ({
+      ...d,
+      feuillesTemps: [...d.feuillesTemps.filter((x) => x.id !== apres.id), apres],
+      historiqueHeures: action
+        ? [
+            ...d.historiqueHeures,
+            entreeHistorique(action, avant, apres, utilisateur.id, new Date().toISOString()),
+          ]
+        : d.historiqueHeures,
+    }));
+
   const majAbsence = (a: Absence) =>
     modifier((d) => ({ ...d, absences: d.absences.map((x) => (x.id === a.id ? a : x)) }));
 
@@ -499,6 +553,7 @@ function EspaceAbsences() {
     vueActive !== "individuel" ||
     (!petitEcran && !!selection) ||
     aTraiter.length > 0 ||
+    aTraiterFeuilles.length > 0 ||
     utilisateur.profil !== "COLLABORATEUR" ||
     actives.some((a) => a.idDelegataire === utilisateur.id);
 
@@ -775,6 +830,31 @@ function EspaceAbsences() {
                 journal={donnees.journalCompteurs}
                 collaborateurs={collaborateurs}
               />
+              <ParametresHeures
+                codes={donnees.codesPaie}
+                typesTempsEffectif={donnees.typesTempsEffectif}
+                onCodes={(codesPaie) => modifier((d) => ({ ...d, codesPaie }))}
+                onTypes={(typesTempsEffectif) => modifier((d) => ({ ...d, typesTempsEffectif }))}
+              />
+              <VariablesPaie
+                personnes={collaborateurs}
+                absences={donnees.absences}
+                feuilles={donnees.feuillesTemps}
+                codes={donnees.codesPaie}
+                typesTempsEffectif={donnees.typesTempsEffectif}
+                moisInitial={aujourdhui.slice(0, 7)}
+              />
+              <HistoriqueHeures
+                historique={donnees.historiqueHeures}
+                personnes={collaborateurs}
+                aujourdhui={aujourdhui}
+                onPurger={(ids) =>
+                  modifier((d) => ({
+                    ...d,
+                    historiqueHeures: d.historiqueHeures.filter((e) => !ids.includes(e.id)),
+                  }))
+                }
+              />
             </>
           ) : vueActive === "bilan" ? (
             <BilanRh
@@ -783,6 +863,8 @@ function EspaceAbsences() {
               compteursDe={compteursDe}
               aujourdhui={aujourdhui}
               onOuvrirPersonne={ouvrirCalendrier}
+              feuilles={donnees.feuillesTemps}
+              typesTempsEffectif={donnees.typesTempsEffectif}
             />
           ) : vueActive === "planning" ? (
             <>
@@ -929,7 +1011,7 @@ function EspaceAbsences() {
               />
 
               <div
-                className="grid grid-cols-4 border-b border-border sm:flex sm:gap-1"
+                className="grid grid-cols-5 border-b border-border sm:flex sm:gap-1"
                 role="tablist"
                 aria-label="Fiche GTA"
               >
@@ -1017,6 +1099,34 @@ function EspaceAbsences() {
                     utilisez « Poser une absence ».
                   </p>
                 </>
+              )}
+
+              {ongletFiche === "heures" && (
+                <FeuilleDeTemps
+                  key={`heures-${personneAffichee.id}`}
+                  personne={personneAffichee}
+                  feuilles={donnees.feuillesTemps.filter(
+                    (f) => f.idCollaborateur === personneAffichee.id,
+                  )}
+                  absences={absencesDe(personneAffichee.id)}
+                  aujourdhui={aujourdhui}
+                  typesTempsEffectif={donnees.typesTempsEffectif}
+                  estSaFeuille={personneAffichee.id === moi.id}
+                  onEnregistrer={(f, heures, commentaire) => {
+                    const r = modifierBrouillon(f, heures, commentaire);
+                    if (!r.ok) return void toast.error(r.erreur);
+                    enregistrerFeuille(f, r.valeur, null);
+                    toast.success("Feuille de temps enregistrée");
+                  }}
+                  onEnvoyer={(f, heures, commentaire) => {
+                    const r = modifierBrouillon(f, heures, commentaire);
+                    if (!r.ok) return void toast.error(r.erreur);
+                    const e = envoyerFeuille(r.valeur, aujourdhui);
+                    if (!e.ok) return void toast.error(e.erreur);
+                    enregistrerFeuille(f, e.valeur, "ENVOI");
+                    toast.success("Feuille envoyée à votre manager pour validation");
+                  }}
+                />
               )}
 
               {ongletFiche === "demandes" &&
@@ -1121,6 +1231,44 @@ function EspaceAbsences() {
             aria-label="Demandes"
           >
             {!petitEcran && selection && personneSelection && formulaire}
+
+            {aTraiterFeuilles.length > 0 && (
+              <section className="surface space-y-3 p-4" aria-label="Heures à valider">
+                <p className="eyebrow">Heures à valider ({aTraiterFeuilles.length})</p>
+                {aTraiterFeuilles.map((f) => {
+                  const p = parId(f.idCollaborateur)!;
+                  const decision = { par: utilisateur.id, le: new Date().toISOString() };
+                  return (
+                    <FeuilleATraiter
+                      key={f.id}
+                      feuille={f}
+                      personne={p}
+                      absences={absencesDe(p.id)}
+                      typesTempsEffectif={donnees.typesTempsEffectif}
+                      nouvelle={nonLues.has(`${f.id}:EN_ATTENTE`)}
+                      onValider={() => {
+                        const r = validerFeuille(f, decision);
+                        if (!r.ok) return void toast.error(r.erreur);
+                        enregistrerFeuille(f, r.valeur, "VALIDATION");
+                        toast.success(`Heures de ${p.prenom} ${p.nom} validées`);
+                      }}
+                      onRefuser={(motif) => {
+                        const r = refuserFeuille(f, { ...decision, motif });
+                        if (!r.ok) return void toast.error(r.erreur);
+                        enregistrerFeuille(f, r.valeur, "REFUS");
+                        toast.success("Feuille refusée");
+                      }}
+                      onModifier={(heures, motif) => {
+                        const r = modifierEtValider(f, heures, { ...decision, motif });
+                        if (!r.ok) return void toast.error(r.erreur);
+                        enregistrerFeuille(f, r.valeur, "MODIFICATION");
+                        toast.success(`Heures de ${p.prenom} ${p.nom} modifiées et validées`);
+                      }}
+                    />
+                  );
+                })}
+              </section>
+            )}
 
             {aTraiter.length > 0 && (
               <section

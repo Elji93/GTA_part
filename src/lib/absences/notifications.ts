@@ -7,13 +7,14 @@ import type { Collaborateur } from "../collaborateurs/types";
 import type { Absence } from "./demandes";
 import { VALIDATION_AUTOMATIQUE } from "./demandes";
 import { infoAbsence } from "./types-absence";
+import type { FeuilleTemps } from "../temps/feuilles";
 
 export type GenreNotification = "VALIDEE" | "REFUSEE" | "ANNULEE" | "A_TRAITER";
 
 export interface Notification {
   cle: string;
   genre: GenreNotification;
-  absence: Absence;
+  absence?: Absence;
   titre: string;
   detail: string;
   date: string | null; // date de la décision (ISO), pour trier
@@ -73,4 +74,41 @@ export function notificationsDe(
   return [...demandes, ...decisions]
     .filter((n) => !lues.has(n.cle))
     .sort((x, y) => (y.date ?? "9999").localeCompare(x.date ?? "9999"));
+}
+
+/** Notifications des feuilles de temps (D34) : décision du manager, ou feuille à valider. */
+export function notificationsFeuilles(
+  idUtilisateur: string,
+  feuilles: FeuilleTemps[],
+  aTraiter: FeuilleTemps[],
+  collaborateurs: Map<string, Pick<Collaborateur, "prenom" | "nom">>,
+  lues: ReadonlySet<string>,
+): Notification[] {
+  const nom = (id: string | null) => {
+    const c = id ? collaborateurs.get(id) : undefined;
+    return c ? `${c.prenom} ${c.nom}` : "un administrateur";
+  };
+  const decisions: Notification[] = feuilles
+    .filter(
+      (f) =>
+        f.idCollaborateur === idUtilisateur &&
+        (f.statut === "VALIDEE" || f.statut === "REFUSEE") &&
+        f.decidePar !== null &&
+        f.decidePar !== idUtilisateur,
+    )
+    .map((f) => ({
+      cle: `${f.id}:${f.statut}:${f.decideLe ?? ""}`,
+      genre: f.statut as "VALIDEE" | "REFUSEE",
+      titre: `Heures ${f.statut === "VALIDEE" ? (f.modifieeParManager ? "modifiées et validées" : "validées") : "refusées"} : semaine du ${f.lundi}`,
+      detail: `par ${nom(f.decidePar)}${f.motif ? ` · motif : ${f.motif}` : ""}`,
+      date: f.decideLe,
+    }));
+  const demandes: Notification[] = aTraiter.map((f) => ({
+    cle: `${f.id}:EN_ATTENTE`,
+    genre: "A_TRAITER" as const,
+    titre: "Heures à valider",
+    detail: `${nom(f.idCollaborateur)}, semaine du ${f.lundi}`,
+    date: null,
+  }));
+  return [...demandes, ...decisions].filter((n) => !lues.has(n.cle));
 }

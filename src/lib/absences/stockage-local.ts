@@ -7,6 +7,8 @@ import { compteursInitiaux, type Compteurs } from "./compteurs";
 import type { Delegation } from "./delegations";
 import type { Absence, Soldes } from "./demandes";
 import type { EntreeJournal } from "./journal-compteurs";
+import type { EntreeHistoriqueHeures, FeuilleTemps } from "../temps/feuilles";
+import { codesParDefaut, type CompteurPaie } from "../temps/paie";
 
 const CLE = "sirh.gta.v1";
 
@@ -18,6 +20,10 @@ export interface DonneesGta {
   journalCompteurs: EntreeJournal[]; // qui a modifié quel compteur (D27)
   notificationsLues: Record<string, string[]>; // par utilisateur : clés des notifications lues (D26)
   parametresCalendrier: ParametresCalendrier; // jours fériés et journée de solidarité (D23)
+  feuillesTemps: FeuilleTemps[]; // feuilles de temps hebdomadaires (D34)
+  historiqueHeures: EntreeHistoriqueHeures[]; // envois, validations, refus, modifications (RH seulement)
+  codesPaie: Record<CompteurPaie, string>; // code rubrique de paie de chaque compteur (D35)
+  typesTempsEffectif: string[]; // absences assimilées à du temps de travail effectif (vide = règle légale)
 }
 
 const VIDE: DonneesGta = {
@@ -28,6 +34,10 @@ const VIDE: DonneesGta = {
   journalCompteurs: [],
   notificationsLues: {},
   parametresCalendrier: PARAMETRES_PAR_DEFAUT,
+  feuillesTemps: [],
+  historiqueHeures: [],
+  codesPaie: codesParDefaut(),
+  typesTempsEffectif: [],
 };
 
 function lire(): DonneesGta {
@@ -46,6 +56,7 @@ function lire(): DonneesGta {
       absences: lu.absences ?? [],
       compteurs,
       parametresCalendrier: { ...PARAMETRES_PAR_DEFAUT, ...lu.parametresCalendrier },
+      codesPaie: { ...codesParDefaut(), ...lu.codesPaie },
     };
   } catch {
     return VIDE;

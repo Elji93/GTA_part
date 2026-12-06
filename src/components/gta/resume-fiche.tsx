@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
 const nombre = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 2 });
 const j = (n: number) => `${nombre.format(n)} j`;
 
-export type OngletFiche = "calendrier" | "demandes" | "compteurs" | "historique";
+export type OngletFiche = "calendrier" | "heures" | "demandes" | "compteurs" | "historique";
 
 export function ResumeFiche({
   compteurs,

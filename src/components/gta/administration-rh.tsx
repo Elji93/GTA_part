@@ -28,6 +28,17 @@ const deuxDecimales = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 2 
 const fmtNombre = (n: number) => deuxDecimales.format(n);
 import { cn } from "@/lib/utils";
 
+/** Date et heure d'une action, à l'heure de Paris (les actions sont enregistrées en UTC). */
+const fmtHorodatage = (iso: string) =>
+  new Intl.DateTimeFormat("fr-FR", {
+    timeZone: "Europe/Paris",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(iso));
+
 const TOUS = "";
 const LIBELLE_PERIODE = { N_2: "N-2", N_1: "N-1", N: "N" } as const;
 
@@ -395,9 +406,7 @@ export function JournalCompteurs({
                     className="border-t border-border align-top"
                     title={e.reference || undefined}
                   >
-                    <td className="py-1.5 pr-2 whitespace-nowrap">
-                      {fmtDate(e.le.slice(0, 10))} {e.le.slice(11, 16)}
-                    </td>
+                    <td className="py-1.5 pr-2 whitespace-nowrap">{fmtHorodatage(e.le)}</td>
                     <td className="pr-2">{nom(e.idCollaborateur)}</td>
                     <td className="pr-2 whitespace-nowrap">
                       {e.compteur.toUpperCase()}

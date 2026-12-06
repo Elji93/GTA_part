@@ -19,6 +19,9 @@ import type { Collaborateur } from "@/lib/collaborateurs/types";
 import { libelleService } from "@/lib/config";
 import { fmtNombre } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { alertesContingent, bilanHeures } from "@/lib/temps/bilan-heures";
+import type { FeuilleTemps } from "@/lib/temps/feuilles";
+import { CONTINGENT_ANNUEL } from "@/lib/temps/heures";
 
 // Deux séries validées (validate_palette.js) : absence = couleur du module, télétravail = sarcelle.
 const COULEUR_ABSENCE = "var(--gta)";
@@ -35,12 +38,16 @@ export function BilanRh({
   compteursDe,
   aujourdhui,
   onOuvrirPersonne,
+  feuilles = [],
+  typesTempsEffectif = [],
 }: {
   personnes: Collaborateur[];
   absences: Absence[];
   compteursDe: (c: Collaborateur) => Compteurs;
   aujourdhui: string;
   onOuvrirPersonne: (c: Collaborateur) => void;
+  feuilles?: FeuilleTemps[];
+  typesTempsEffectif?: string[];
 }) {
   const [mode, setMode] = useState<"mois" | "annee">("mois");
   const [annee, setAnnee] = useState(Number(aujourdhui.slice(0, 4)));
@@ -213,6 +220,21 @@ export function BilanRh({
           )}
         </section>
       </div>
+
+      <SectionHeures
+        bilan={bilanHeures(
+          perimetre,
+          absences,
+          feuilles,
+          periode.debut,
+          periode.fin,
+          typesTempsEffectif,
+        )}
+        alertes={alertesContingent(annee, perimetre, absences, feuilles, typesTempsEffectif)}
+        titrePeriode={titrePeriode}
+        annee={annee}
+        onOuvrirPersonne={onOuvrirPersonne}
+      />
 
       <section className="surface space-y-3 p-4" aria-labelledby="titre-services">
         <h3 id="titre-services" className="font-display text-lg">
@@ -435,5 +457,131 @@ function Legende({ couleur, libelle }: { couleur: string; libelle: string }) {
       <span className="size-2.5 rounded-sm" style={{ backgroundColor: couleur }} />
       {libelle}
     </span>
+  );
+}
+
+/** Heures supplémentaires et complémentaires validées sur la période (D36). */
+function SectionHeures({
+  bilan,
+  alertes,
+  titrePeriode,
+  annee,
+  onOuvrirPersonne,
+}: {
+  bilan: ReturnType<typeof bilanHeures>;
+  alertes: ReturnType<typeof alertesContingent>;
+  titrePeriode: string;
+  annee: number;
+  onOuvrirPersonne: (c: Collaborateur) => void;
+}) {
+  const heures = (n: number) => `${fmtNombre(n)} h`;
+  const max = Math.max(1, ...bilan.parService.map((s) => s.total));
+  return (
+    <section className="surface space-y-3 p-4" aria-labelledby="titre-heures">
+      <h3 id="titre-heures" className="font-display text-lg">
+        Heures supplémentaires · {titrePeriode}
+      </h3>
+      <div className="grid grid-cols-2 gap-3 @3xl:grid-cols-4">
+        <Tuile
+          libelle="Majorées à 25 %"
+          valeur={heures(bilan.hs25)}
+          detail="36e à 43e heure de la semaine"
+        />
+        <Tuile
+          libelle="Majorées à 50 %"
+          valeur={heures(bilan.hs50)}
+          detail="à partir de la 44e heure"
+        />
+        <Tuile
+          libelle="Complémentaires"
+          valeur={heures(bilan.hc10 + bilan.hc25)}
+          detail={`temps partiel : ${heures(bilan.hc10)} à 10 %, ${heures(bilan.hc25)} à 25 %`}
+        />
+        <Tuile
+          libelle="Feuilles à valider"
+          valeur={String(bilan.enAttente)}
+          detail={`${bilan.personnesConcernees} personne(s) avec des heures en plus`}
+        />
+      </div>
+      {bilan.total === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          Aucune heure supplémentaire validée sur la période.
+        </p>
+      ) : (
+        <div className="grid gap-4 @3xl:grid-cols-2">
+          <div>
+            <p className="mb-1 text-sm font-medium">Par service</p>
+            <ul className="space-y-1.5">
+              {bilan.parService.map((s) => (
+                <li
+                  key={s.service}
+                  className="grid grid-cols-[minmax(0,9rem)_1fr_3.5rem] items-center gap-2 text-sm"
+                >
+                  <span className="truncate">{libelleService(s.service)}</span>
+                  <span className="h-2.5 rounded-r bg-muted/60" aria-hidden>
+                    <span
+                      className="block h-2.5 rounded-r bg-primary"
+                      style={{ width: `${(s.total / max) * 100}%` }}
+                    />
+                  </span>
+                  <span className="text-right tabular-nums">{heures(s.total)}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div>
+            <p className="mb-1 text-sm font-medium">Collaborateurs</p>
+            <ol className="divide-y divide-border text-sm">
+              {bilan.parPersonne.slice(0, 8).map((l) => (
+                <li key={l.personne.id} className="flex items-center justify-between gap-2 py-1">
+                  <button
+                    type="button"
+                    className="truncate text-left hover:underline"
+                    onClick={() => onOuvrirPersonne(l.personne)}
+                  >
+                    {l.personne.prenom} {l.personne.nom}
+                  </button>
+                  <span className="text-xs tabular-nums">
+                    {heures(l.total)}
+                    {l.hs50 > 0 && (
+                      <span className="text-muted-foreground"> · dont {heures(l.hs50)} à 50 %</span>
+                    )}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </div>
+      )}
+      <div className="space-y-1">
+        <p className="text-sm font-medium">
+          Contingent annuel {annee} ({CONTINGENT_ANNUEL} h)
+        </p>
+        {alertes.length === 0 ? (
+          <p className="text-xs text-muted-foreground">Personne n'atteint 80 % du contingent.</p>
+        ) : (
+          alertes.map((a) => (
+            <p
+              key={a.personne.id}
+              className={cn(
+                "rounded-md p-2 text-xs",
+                a.depassement > 0 ? "bg-destructive/15" : "bg-warning/15",
+              )}
+            >
+              <strong>
+                {a.personne.prenom} {a.personne.nom}
+              </strong>{" "}
+              : {heures(a.total)} ({Math.round(a.part * 100)} %)
+              {a.depassement > 0
+                ? ` · ${heures(a.depassement)} au-delà : contrepartie obligatoire en repos de 100 % (entreprise de plus de 20 salariés)`
+                : " · proche du contingent"}
+            </p>
+          ))
+        )}
+        <p className="text-[0.7rem] text-muted-foreground">
+          À défaut d'accord : 220 h par salarié et par an (C. trav., art. D3121-24).
+        </p>
+      </div>
+    </section>
   );
 }
