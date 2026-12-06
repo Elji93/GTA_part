@@ -1,0 +1,1 @@
+import{r as e}from"./utils-B0J0lQd5.js";import{t}from"./status-pill-B2eDxgkH.js";var n=e(),r={CDI:`success`,CDD:`warning`,Alternance:`info`,Stage:`accent`,Freelance:`neutral`};function i({type:e}){return(0,n.jsx)(t,{tone:r[e],children:e})}export{i as t};

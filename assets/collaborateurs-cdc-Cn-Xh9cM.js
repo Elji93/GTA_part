@@ -1,0 +1,1 @@
+var e=`/GTA_part/assets/collaborateurs-cdc-CEDyOjSO.csv`;export{e as default};
