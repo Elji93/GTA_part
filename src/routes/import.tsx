@@ -159,7 +159,7 @@ function PageImport() {
         description="Choisissez votre fichier : chaque ligne est vérifiée avant l'import, rien n'est enregistré tant que vous n'avez pas confirmé."
         actions={
           <Button asChild variant="outline">
-            <a href="/exemple-collaborateurs.csv" download>
+            <a href={`${import.meta.env.BASE_URL}exemple-collaborateurs.csv`} download>
               <Download /> Fichier d'exemple
             </a>
           </Button>

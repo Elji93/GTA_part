@@ -13,3 +13,11 @@ Toutes les données sont fictives (CSV fourni par l'enseignant). Aucun compte r�
 
 Lancer les tests : `npm install`, puis `npx vitest run` (170 tests GTA).
 La page /absences ne fonctionne qu'en mode développement (`npx vite dev`) tant que la connexion n'est pas branchée.
+
+## Démonstration en ligne (GitHub Pages)
+
+Adresse : https://elji93.github.io/GTA_part/
+
+C'est une démonstration statique, sans serveur ni base de données : comptes simulés (sélecteur « Compte ») et données fictives du CSV de l'enseignant, gardées uniquement dans le navigateur de chaque visiteur. Elle est construite avec `VITE_DEMO_PUBLIQUE=true` ; ce mode n'est jamais activé dans Lovable.
+
+Mettre à jour la démo : `scripts/construire-pages.sh`, puis publier le contenu de `site/GTA_part` sur la branche `gh-pages`.

@@ -154,7 +154,11 @@ function PageAbsences() {
   );
 }
 
-const MODE_DEMO = import.meta.env.DEV;
+// Démonstration : en développement, ou dans la démo publique (GitHub Pages, construite avec
+// VITE_DEMO_PUBLIQUE=true). Cette démo n'a ni serveur ni base ni compte réel : données fictives
+// du CSV, gardées dans le navigateur de chaque visiteur. Elle n'est JAMAIS activée dans Lovable.
+const DEMO_PUBLIQUE = import.meta.env["VITE_DEMO_PUBLIQUE"] === "true";
+const MODE_DEMO = import.meta.env.DEV || DEMO_PUBLIQUE;
 const COMPTES_DEMO = ["1052", "1043", "1094", "1046", "1091", "1041"];
 const TOUS = "tous";
 const TON_STATUT: Record<StatutAbsence, PillTone> = {
@@ -246,7 +250,7 @@ function EspaceAbsences() {
   }, [donnees.absences, utilisateur?.id, utilisateur?.profil, organigramme]);
 
   async function chargerCsvTest() {
-    if (!import.meta.env.DEV) return; // en production, l'import ci-dessous est retiré : le CSV n'est pas publié
+    if (!MODE_DEMO) return; // en production (Lovable), l'import ci-dessous est retiré : le CSV n'est pas publié
     const { default: url } = await import("@/test/fixtures/collaborateurs-cdc.csv?url");
     const r = analyserCsv(decoderTexte(new Uint8Array(await (await fetch(url)).arrayBuffer())));
     remplacer(r.collaborateurs, {
@@ -456,9 +460,13 @@ function EspaceAbsences() {
 
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-warning/40 bg-warning/10 p-3 text-sm">
         <Info className="size-4 shrink-0" />
-        <span className="font-medium">Mode développement :</span>
+        <span className="font-medium">
+          {DEMO_PUBLIQUE ? "Démonstration publique :" : "Mode développement :"}
+        </span>
         <span>
-          compte simulé, absences gardées dans ce navigateur en attendant la connexion et la base.
+          {DEMO_PUBLIQUE
+            ? "comptes simulés et données fictives, gardées uniquement dans votre navigateur."
+            : "compte simulé, absences gardées dans ce navigateur en attendant la connexion et la base."}
         </span>
         <label className="ml-auto flex items-center gap-2">
           Compte
