@@ -1,6 +1,7 @@
 // Planning mensuel de plusieurs collaborateurs : une ligne par personne, une colonne par jour calendaire.
 // Clic sur une case : saisir une absence pour cette personne (si on en a le droit).
 // Clic sur un nom : ouvrir son calendrier annuel individuel.
+import { LIBELLE_ROLE_COURT } from "@/lib/absences/planning";
 import { useMemo } from "react";
 import { estJourOuvre, nomFerie } from "@/lib/absences/calendrier";
 import {
@@ -124,6 +125,11 @@ export function PlanningCollaborateurs({
                     >
                       {p.prenom} {p.nom}
                     </button>
+                    {p.profilAcces !== "COLLABORATEUR" && (
+                      <span className="ml-1.5 rounded-full bg-secondary px-1.5 py-0.5 align-middle text-[0.6rem] font-semibold text-secondary-foreground">
+                        {LIBELLE_ROLE_COURT[p.profilAcces]}
+                      </span>
+                    )}
                     <span className="block text-[0.65rem] text-muted-foreground">
                       {libelleService(p.codeService)} · {p.intitulePoste}
                     </span>

@@ -42,6 +42,7 @@ import { GestionDelegations } from "@/components/gta/gestion-delegations";
 import { HistoriqueAbsences } from "@/components/gta/historique-absences";
 import { ResumeFiche, type OngletFiche } from "@/components/gta/resume-fiche";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { Toaster } from "@/components/ui/sonner";
 import { ClocheNotifications } from "@/components/gta/notifications";
 import { VueSemaine } from "@/components/gta/vue-semaine";
 import { SuiviCompteurs } from "@/components/gta/suivi-compteurs";
@@ -78,6 +79,12 @@ import {
 import { changementsCompteurs, type EntreeJournal } from "@/lib/absences/journal-compteurs";
 import { cleNotification, notificationsDe, type Notification } from "@/lib/absences/notifications";
 import { retirerSolidariteRtt } from "@/lib/absences/solidarite";
+import {
+  LIBELLES_ROLE,
+  lignesDuPlanning,
+  type FiltresPlanning,
+  type TriPlanning,
+} from "@/lib/absences/planning";
 import {
   LIBELLES_STATUT,
   annulerParDemandeur,
@@ -153,6 +160,28 @@ export const Route = createFileRoute("/absences")({
 function PageAbsences() {
   return (
     <div className="module-gta">
+      {/* Notifications de la GTA (D26, D33) : en haut à droite, fonds foncés et texte blanc
+          (contraste supérieur à 9:1). Placé en premier pour être prêt avant les notifications. */}
+      <Toaster
+        id={TOASTER_NOTIFICATIONS}
+        position="top-right"
+        offset={{ top: 16, right: 16 }}
+        mobileOffset={{ top: 72, right: 12, left: 12 }}
+        visibleToasts={4}
+        expand
+        toastOptions={{
+          classNames: {
+            toast: "!border-0 !shadow-xl !text-white",
+            title: "!font-semibold",
+            description: "!text-white/90",
+            success: "!bg-[#14532D]",
+            error: "!bg-[#7F1D1D]",
+            warning: "!bg-[#1C1917] !border-l-4 !border-l-[var(--gta)]",
+            info: "!bg-[#1E3A8A]",
+            actionButton: "!bg-white !text-[#1C1917] !font-semibold",
+          },
+        }}
+      />
       <ContenuAbsences />
     </div>
   );
@@ -162,6 +191,11 @@ function PageAbsences() {
 // VITE_DEMO_PUBLIQUE=true). Cette démo n'a ni serveur ni base ni compte réel : données fictives
 // du CSV, gardées dans le navigateur de chaque visiteur. Elle n'est JAMAIS activée dans Lovable.
 const DEMO_PUBLIQUE = import.meta.env["VITE_DEMO_PUBLIQUE"] === "true";
+/** Zone des notifications flottantes de la GTA (distincte des messages de confirmation). */
+const TOASTER_NOTIFICATIONS = "notifications-gta";
+/** Notifications déjà affichées pendant cette visite : chacune ne s'affiche qu'une fois. */
+const notificationsDejaAffichees = new Set<string>();
+
 const MODE_DEMO = import.meta.env.DEV || DEMO_PUBLIQUE;
 const COMPTES_DEMO = ["1052", "1043", "1094", "1046", "1091", "1041"];
 const TOUS = "tous";
@@ -243,6 +277,8 @@ function EspaceAbsences() {
     mois: Number(aujourdhui.slice(5, 7)),
   });
   const [service, setService] = useState(TOUS);
+  const [role, setRole] = useState<FiltresPlanning["role"]>(TOUS);
+  const [tri, setTri] = useState<TriPlanning>("service");
   const [recherche, setRecherche] = useState("");
   const [selection, setSelection] = useState<Selection | null>(null);
   const [attendFin, setAttendFin] = useState(false);
@@ -364,12 +400,13 @@ function EspaceAbsences() {
   const services = [...new Set(visibles.map((p) => p.codeService))].sort((a, b) =>
     libelleService(a).localeCompare(libelleService(b)),
   );
-  const texte = recherche.trim().toLowerCase();
-  const lignesPlanning = visibles.filter(
-    (p) =>
-      (service === TOUS || p.codeService === service) &&
-      (!texte || `${p.prenom} ${p.nom}`.toLowerCase().includes(texte)),
-  );
+  // Filtres et tri du planning (D32) ; le rôle et le tri sont proposés aux administrateurs RH.
+  const lignesPlanning = lignesDuPlanning(visibles, {
+    service,
+    role: estAdministrateur(utilisateur) ? role : TOUS,
+    texte: recherche,
+    tri: estAdministrateur(utilisateur) ? tri : "service",
+  });
 
   // Délégations en vigueur aujourd'hui (manuelles et automatiques pendant les absences, D25).
   const actives = delegationsActives(
@@ -419,6 +456,8 @@ function EspaceAbsences() {
     setSelection(null);
     setAttendFin(false);
     setService(TOUS);
+    setRole(TOUS);
+    setTri("service");
     setVue("planning");
   }
 
@@ -794,6 +833,33 @@ function EspaceAbsences() {
                       </option>
                     ))}
                   </select>
+                )}
+                {estAdministrateur(utilisateur) && (
+                  <>
+                    <select
+                      className="h-9 rounded-md border border-input bg-card px-2 text-sm"
+                      value={role}
+                      onChange={(e) => setRole(e.target.value as FiltresPlanning["role"])}
+                      aria-label="Filtrer par rôle"
+                    >
+                      <option value={TOUS}>Tous les rôles</option>
+                      {(Object.keys(LIBELLES_ROLE) as (keyof typeof LIBELLES_ROLE)[]).map((r) => (
+                        <option key={r} value={r}>
+                          {LIBELLES_ROLE[r]}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      className="h-9 rounded-md border border-input bg-card px-2 text-sm"
+                      value={tri}
+                      onChange={(e) => setTri(e.target.value as TriPlanning)}
+                      aria-label="Trier le planning"
+                    >
+                      <option value="service">Trier par service</option>
+                      <option value="nom">Trier par nom</option>
+                      <option value="role">Trier par rôle</option>
+                    </select>
+                  </>
                 )}
               </div>
               <PlanningCollaborateurs
@@ -1951,19 +2017,24 @@ function NotificationsFlottantes({
   onLire: (cles: string[]) => void;
 }) {
   useEffect(() => {
-    notifications.slice(0, 3).forEach((n) => {
+    const nouvelles = notifications.filter((n) => !notificationsDejaAffichees.has(n.cle));
+    nouvelles.forEach((n) => notificationsDejaAffichees.add(n.cle));
+    nouvelles.slice(0, 3).forEach((n) => {
       const options = {
+        toasterId: TOASTER_NOTIFICATIONS,
+        id: n.cle, // une notification n'est jamais affichée deux fois
         description: n.detail,
-        duration: 8000,
+        duration: 10000,
         action: { label: "Lu", onClick: () => onLire([n.cle]) },
       };
       if (n.genre === "VALIDEE") toast.success(n.titre, options);
       else if (n.genre === "A_TRAITER") toast.warning(n.titre, options);
       else toast.error(n.titre, options);
     });
-    if (notifications.length > 3)
+    if (nouvelles.length > 3)
       toast.info(
-        `${notifications.length - 3} autre(s) notification(s) : voir la cloche en haut de la page`,
+        `${nouvelles.length - 3} autre(s) notification(s) : voir la cloche en haut de la page`,
+        { toasterId: TOASTER_NOTIFICATIONS, id: "notifications-autres", duration: 10000 },
       );
     // Une seule fois par compte affiché (la page remonte ce composant avec key = compte).
     // eslint-disable-next-line react-hooks/exhaustive-deps

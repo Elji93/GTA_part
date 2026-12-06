@@ -45,7 +45,7 @@ export function ClocheNotifications({
   return (
     <div className="relative" ref={zone}>
       <Button
-        variant="outline"
+        variant={n > 0 ? "default" : "outline"}
         className="relative"
         aria-expanded={ouvert}
         aria-label={n ? `Notifications : ${n} non lue(s)` : "Notifications : aucune nouvelle"}
