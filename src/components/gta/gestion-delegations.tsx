@@ -95,130 +95,144 @@ export function GestionDelegations({
   }
 
   return (
-    <section className="surface space-y-3 p-4" aria-labelledby="titre-delegations">
-      <p id="titre-delegations" className="eyebrow">
+    // Repliée par défaut pour alléger l'écran (D31) ; ouverte quand une délégation est en cours.
+    <details
+      className="surface group p-4 [&[open]>summary]:mb-3"
+      open={pourMoi.length > 0 || actives.some((a) => a.idManager === idManager)}
+    >
+      <summary
+        id="titre-delegations"
+        className="eyebrow flex cursor-pointer list-none items-center justify-between gap-2"
+      >
         Délégation des validations
-      </p>
+        <span aria-hidden className="transition-transform group-open:rotate-180">
+          ▾
+        </span>
+      </summary>
+      <div className="space-y-3">
+        {pourMoi.length > 0 && (
+          <div className="rounded-md border border-primary/50 bg-primary/10 p-2 text-xs">
+            {pourMoi.map((a) => (
+              <p key={a.idManager}>
+                Vous validez pour <strong>{nomDe(parId.get(a.idManager))}</strong>{" "}
+                {a.origine === "MANUELLE"
+                  ? `jusqu'au ${fmtDate(a.jusquAu!)}`
+                  : "(absence en cours)"}
+                .
+              </p>
+            ))}
+          </div>
+        )}
 
-      {pourMoi.length > 0 && (
-        <div className="rounded-md border border-primary/50 bg-primary/10 p-2 text-xs">
-          {pourMoi.map((a) => (
-            <p key={a.idManager}>
-              Vous validez pour <strong>{nomDe(parId.get(a.idManager))}</strong>{" "}
-              {a.origine === "MANUELLE" ? `jusqu'au ${fmtDate(a.jusquAu!)}` : "(absence en cours)"}.
-            </p>
-          ))}
-        </div>
-      )}
+        {(admin || utilisateur.profil === "MANAGER") && (
+          <>
+            {admin && (
+              <label className="block text-xs">
+                Manager
+                <select
+                  className="mt-1 h-8 w-full rounded-md border border-input bg-card px-2 text-sm"
+                  value={idManager}
+                  onChange={(e) => setIdManager(e.target.value)}
+                >
+                  {managers.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {nomDe(m)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {actives
+              .filter((a) => a.idManager === idManager)
+              .map((a) => (
+                <p key={a.idDelegataire} className="text-xs">
+                  Aujourd'hui, <strong>{nomDe(parId.get(a.idDelegataire))}</strong> valide à la
+                  place de {admin ? nomDe(parId.get(idManager)) : "vous"} (
+                  {a.origine === "MANUELLE" ? "délégation" : "automatique, pendant l'absence"}).
+                </p>
+              ))}
 
-      {(admin || utilisateur.profil === "MANAGER") && (
-        <>
-          {admin && (
             <label className="block text-xs">
-              Manager
+              Délégataire par défaut, automatique pendant les absences validées
               <select
                 className="mt-1 h-8 w-full rounded-md border border-input bg-card px-2 text-sm"
-                value={idManager}
-                onChange={(e) => setIdManager(e.target.value)}
+                value={parDefaut[idManager] ?? ""}
+                onChange={(e) => onParDefaut(idManager, e.target.value)}
               >
-                {managers.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {nomDe(m)}
+                <option value="">Aucun</option>
+                {recoivent.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {nomDe(c)} · {c.profilAcces}
                   </option>
                 ))}
               </select>
             </label>
-          )}
-          {actives
-            .filter((a) => a.idManager === idManager)
-            .map((a) => (
-              <p key={a.idDelegataire} className="text-xs">
-                Aujourd'hui, <strong>{nomDe(parId.get(a.idDelegataire))}</strong> valide à la place
-                de {admin ? nomDe(parId.get(idManager)) : "vous"} (
-                {a.origine === "MANUELLE" ? "délégation" : "automatique, pendant l'absence"}).
-              </p>
-            ))}
 
-          <label className="block text-xs">
-            Délégataire par défaut, automatique pendant les absences validées
-            <select
-              className="mt-1 h-8 w-full rounded-md border border-input bg-card px-2 text-sm"
-              value={parDefaut[idManager] ?? ""}
-              onChange={(e) => onParDefaut(idManager, e.target.value)}
-            >
-              <option value="">Aucun</option>
-              {recoivent.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {nomDe(c)} · {c.profilAcces}
-                </option>
-              ))}
-            </select>
-          </label>
+            <fieldset className="space-y-2 rounded-md bg-muted/40 p-2">
+              <legend className="text-xs font-medium">Nouvelle délégation, pour une période</legend>
+              <select
+                className="h-8 w-full rounded-md border border-input bg-card px-2 text-sm"
+                value={idDelegataire}
+                onChange={(e) => setIdDelegataire(e.target.value)}
+                aria-label="Délégataire"
+              >
+                <option value="">Confier à…</option>
+                {recoivent.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {nomDe(c)} · {c.profilAcces}
+                  </option>
+                ))}
+              </select>
+              <div className="grid grid-cols-2 gap-2">
+                <Input
+                  type="date"
+                  className="h-8"
+                  aria-label="Début"
+                  value={debut}
+                  onChange={(e) => setDebut(e.target.value)}
+                />
+                <Input
+                  type="date"
+                  className="h-8"
+                  aria-label="Fin"
+                  value={fin}
+                  onChange={(e) => setFin(e.target.value)}
+                />
+              </div>
+              {prochaine && (
+                <p className="text-[0.7rem] text-muted-foreground">
+                  Dates préremplies avec la prochaine absence validée (
+                  {fmtDate(prochaine.dateDebut)} → {fmtDate(prochaine.dateFin)}).
+                </p>
+              )}
+              <Button size="sm" onClick={ajouter}>
+                {admin ? "Confier ses validations" : "Confier mes validations"}
+              </Button>
+            </fieldset>
 
-          <fieldset className="space-y-2 rounded-md bg-muted/40 p-2">
-            <legend className="text-xs font-medium">Nouvelle délégation, pour une période</legend>
-            <select
-              className="h-8 w-full rounded-md border border-input bg-card px-2 text-sm"
-              value={idDelegataire}
-              onChange={(e) => setIdDelegataire(e.target.value)}
-              aria-label="Délégataire"
-            >
-              <option value="">Confier à…</option>
-              {recoivent.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {nomDe(c)} · {c.profilAcces}
-                </option>
-              ))}
-            </select>
-            <div className="grid grid-cols-2 gap-2">
-              <Input
-                type="date"
-                className="h-8"
-                aria-label="Début"
-                value={debut}
-                onChange={(e) => setDebut(e.target.value)}
-              />
-              <Input
-                type="date"
-                className="h-8"
-                aria-label="Fin"
-                value={fin}
-                onChange={(e) => setFin(e.target.value)}
-              />
-            </div>
-            {prochaine && (
-              <p className="text-[0.7rem] text-muted-foreground">
-                Dates préremplies avec la prochaine absence validée ({fmtDate(prochaine.dateDebut)}{" "}
-                → {fmtDate(prochaine.dateFin)}).
-              </p>
+            {sesDelegations.length > 0 && (
+              <ul className="space-y-1 text-xs">
+                {sesDelegations.map((d) => (
+                  <li key={d.id} className="flex items-center justify-between gap-2">
+                    <span>
+                      {nomDe(parId.get(d.idDelegataire))} · {fmtDate(d.debut)} → {fmtDate(d.fin)}
+                    </span>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      className="size-7"
+                      aria-label="Supprimer la délégation"
+                      onClick={() => onSupprimer(d.id)}
+                    >
+                      <Trash2 />
+                    </Button>
+                  </li>
+                ))}
+              </ul>
             )}
-            <Button size="sm" onClick={ajouter}>
-              {admin ? "Confier ses validations" : "Confier mes validations"}
-            </Button>
-          </fieldset>
-
-          {sesDelegations.length > 0 && (
-            <ul className="space-y-1 text-xs">
-              {sesDelegations.map((d) => (
-                <li key={d.id} className="flex items-center justify-between gap-2">
-                  <span>
-                    {nomDe(parId.get(d.idDelegataire))} · {fmtDate(d.debut)} → {fmtDate(d.fin)}
-                  </span>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    className="size-7"
-                    aria-label="Supprimer la délégation"
-                    onClick={() => onSupprimer(d.id)}
-                  >
-                    <Trash2 />
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </>
-      )}
-    </section>
+          </>
+        )}
+      </div>
+    </details>
   );
 }

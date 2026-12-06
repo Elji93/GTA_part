@@ -28,12 +28,14 @@ export function SuiviCompteurs({
   personne,
   absences,
   aujourdhui,
+  compteurInitial = "cp",
 }: {
   personne: Collaborateur;
   absences: Absence[];
   aujourdhui: string;
+  compteurInitial?: CompteurSuivi;
 }) {
-  const [compteur, setCompteur] = useState<CompteurSuivi>("cp");
+  const [compteur, setCompteur] = useState<CompteurSuivi>(compteurInitial);
   const [reference, setReference] = useState<Mois>({
     annee: Number(aujourdhui.slice(0, 4)),
     mois: Number(aujourdhui.slice(5, 7)),

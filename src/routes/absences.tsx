@@ -19,6 +19,7 @@ import {
   ExternalLink,
   Info,
   LayoutList,
+  Plus,
   Search,
   Settings,
   X,
@@ -39,6 +40,8 @@ import { BilanRh } from "@/components/gta/bilan-rh";
 import { JournalCompteurs, ParametresJoursFeries } from "@/components/gta/administration-rh";
 import { GestionDelegations } from "@/components/gta/gestion-delegations";
 import { HistoriqueAbsences } from "@/components/gta/historique-absences";
+import { ResumeFiche, type OngletFiche } from "@/components/gta/resume-fiche";
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { ClocheNotifications } from "@/components/gta/notifications";
 import { VueSemaine } from "@/components/gta/vue-semaine";
 import { SuiviCompteurs } from "@/components/gta/suivi-compteurs";
@@ -58,6 +61,7 @@ import {
   ajouterJours,
   aujourdhuiParis,
   definirParametresCalendrier,
+  estJourOuvre,
   lundiDeLaSemaine,
 } from "@/lib/absences/calendrier";
 import {
@@ -171,6 +175,12 @@ const TON_STATUT: Record<StatutAbsence, PillTone> = {
 
 type Selection = { idPersonne: string; debut: string; fin: string };
 type Echelle = "semaine" | "mois" | "annee";
+const ONGLETS_FICHE: { valeur: OngletFiche; libelle: string }[] = [
+  { valeur: "calendrier", libelle: "Calendrier" },
+  { valeur: "demandes", libelle: "Demandes" },
+  { valeur: "compteurs", libelle: "Compteurs" },
+  { valeur: "historique", libelle: "Historique" },
+];
 const ECHELLES: { valeur: Echelle; libelle: string }[] = [
   { valeur: "semaine", libelle: "Semaine" },
   { valeur: "mois", libelle: "Mois" },
@@ -212,6 +222,19 @@ function EspaceAbsences() {
   const [idPersonne, setIdPersonne] = useState<string | null>(null);
   // Calendrier individuel : semaine, mois ou année autour d'une date de référence (D28).
   const [echelle, setEchelle] = useState<Echelle>("annee");
+  // Fiche individuelle : un onglet à la fois (D31).
+  const [ongletFiche, setOngletFiche] = useState<OngletFiche>("calendrier");
+  // Sur téléphone et tablette, le formulaire s'ouvre dans un panneau par-dessus la page.
+  const [petitEcran, setPetitEcran] = useState(false);
+  useEffect(() => {
+    const requete = window.matchMedia("(max-width: 1023px)");
+    const maj = () => setPetitEcran(requete.matches);
+    maj();
+    // Vue par défaut du calendrier : le mois sur téléphone et tablette, l'année sur grand écran.
+    if (requete.matches) setEchelle("mois");
+    requete.addEventListener("change", maj);
+    return () => requete.removeEventListener("change", maj);
+  }, []);
   const [dateRef, setDateRef] = useState(aujourdhui);
   const annee = Number(dateRef.slice(0, 4));
   // Le planning a son propre mois, indépendant de l'année affichée dans le calendrier individuel.
@@ -432,8 +455,123 @@ function EspaceAbsences() {
   const majAbsence = (a: Absence) =>
     modifier((d) => ({ ...d, absences: d.absences.map((x) => (x.id === a.id ? a : x)) }));
 
+  // Colonne de droite seulement si elle a quelque chose à montrer (sinon la fiche prend toute la largeur).
+  const colonneDroite =
+    vueActive !== "individuel" ||
+    (!petitEcran && !!selection) ||
+    aTraiter.length > 0 ||
+    utilisateur.profil !== "COLLABORATEUR" ||
+    actives.some((a) => a.idDelegataire === utilisateur.id);
+
+  // Formulaire de saisie : colonne de droite sur grand écran, panneau sur téléphone et tablette.
+  const formulaire = personneSelection && selection && (
+    <FormulaireAbsence
+      key={`${selection.idPersonne}-${selection.debut}-${selection.fin}`}
+      pour={personneSelection}
+      auteur={utilisateur}
+      soldes={soldesDe(personneSelection)}
+      sesAbsences={absencesDe(personneSelection.id)}
+      debut={selection.debut}
+      fin={selection.fin}
+      attendFin={attendFin}
+      onFermer={() => {
+        setSelection(null);
+        setAttendFin(false);
+      }}
+      onEnregistrer={(absences) => {
+        enregistrerAbsences(absences);
+        setSelection(null);
+        setAttendFin(false);
+      }}
+    />
+  );
+
+  /** Bouton « Poser une absence » : ouvre le formulaire au prochain jour ouvré (dates modifiables). */
+  function poserAbsence(personne: Collaborateur) {
+    let jour = aujourdhui;
+    while (!estJourOuvre(jour)) jour = ajouterJours(jour, 1);
+    setSelection({ idPersonne: personne.id, debut: jour, fin: jour });
+    setAttendFin(false);
+  }
+
+  // Liste « Mes demandes » (actions : envoyer, annuler, marquer comme lu), affichée dans la colonne
+  // de droite pour le planning, et dans l'onglet « Demandes » de sa propre fiche.
+  const blocMesDemandes = (
+    <section className="surface space-y-3 p-4">
+      <p className="eyebrow">Mes demandes</p>
+      {absencesDe(moi.id).length === 0 && (
+        <p className="text-sm text-muted-foreground">Aucune demande.</p>
+      )}
+      {[...absencesDe(moi.id)].reverse().map((a) => (
+        <LigneAbsence
+          key={a.id}
+          a={a}
+          nouvelle={
+            nonLues.has(cleNotification(a)) &&
+            a.idCollaborateur === moi.id &&
+            a.statut !== "EN_ATTENTE"
+          }
+          actions={
+            <>
+              {nonLues.has(cleNotification(a)) && a.statut !== "EN_ATTENTE" && (
+                <Button size="sm" variant="ghost" onClick={() => marquerLues([cleNotification(a)])}>
+                  Marquer comme lu
+                </Button>
+              )}
+              {a.statut === "BROUILLON" && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    const r = envoyer(a, {
+                      soldes: soldesDe(moi),
+                      autresAbsences: absencesDe(moi.id),
+                      le: new Date().toISOString(),
+                    });
+                    if (!r.ok) {
+                      toast.error(r.erreur);
+                      return;
+                    }
+                    majAbsence(r.valeur);
+                    toast.success(
+                      r.valeur.statut === "VALIDEE"
+                        ? "Télétravail enregistré (validé automatiquement)"
+                        : "Demande envoyée pour validation",
+                    );
+                  }}
+                >
+                  Envoyer
+                </Button>
+              )}
+              {(a.statut === "BROUILLON" ||
+                a.statut === "EN_ATTENTE" ||
+                (a.statut === "VALIDEE" &&
+                  estValideAutomatiquement(a.type) &&
+                  a.dateDebut >= aujourdhui)) && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    const r = annulerParDemandeur(a, aujourdhui);
+                    if (!r.ok) {
+                      toast.error(r.erreur);
+                      return;
+                    }
+                    majAbsence(r.valeur);
+                  }}
+                >
+                  Annuler
+                </Button>
+              )}
+            </>
+          }
+        />
+      ))}
+    </section>
+  );
+
   return (
-    <div className="space-y-6">
+    <div className={cn("space-y-6", petitEcran && vueActive === "individuel" && "pb-20")}>
       <NotificationsFlottantes
         key={`notifications-${utilisateur.id}`}
         notifications={notifications}
@@ -468,10 +606,10 @@ function EspaceAbsences() {
             ? "comptes simulés et données fictives, gardées uniquement dans votre navigateur."
             : "compte simulé, absences gardées dans ce navigateur en attendant la connexion et la base."}
         </span>
-        <label className="ml-auto flex items-center gap-2">
+        <label className="flex w-full min-w-0 items-center gap-2 sm:ml-auto sm:w-auto">
           Compte
           <select
-            className="h-8 rounded-md border border-input bg-card px-2"
+            className="h-8 min-w-0 flex-1 rounded-md border border-input bg-card px-2 sm:flex-none"
             value={idConnecte}
             onChange={(e) => changerCompte(e.target.value)}
           >
@@ -549,7 +687,7 @@ function EspaceAbsences() {
 
       {/* Demandes (formulaire, suivi des compteurs, à valider, mes demandes) dans la colonne de droite dès 1 024 px.
           La colonne de gauche s'adapte à sa propre largeur (@container), pas à celle de l'écran. */}
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_21rem]">
+      <div className={cn("grid gap-6", colonneDroite && "lg:grid-cols-[minmax(0,1fr)_21rem]")}>
         <div className="@container min-w-0 space-y-4">
           {vueActive === "admin" ? (
             <>
@@ -672,123 +810,233 @@ function EspaceAbsences() {
             </>
           ) : (
             <>
-              <div className="flex flex-wrap items-center gap-3">
-                <div
-                  className="flex rounded-md border border-input p-0.5"
-                  role="group"
-                  aria-label="Affichage"
-                >
-                  {ECHELLES.map((e) => (
-                    <Button
-                      key={e.valeur}
-                      size="sm"
-                      variant={echelle === e.valeur ? "default" : "ghost"}
-                      aria-pressed={echelle === e.valeur}
-                      onClick={() => setEchelle(e.valeur)}
-                    >
-                      {e.libelle}
-                    </Button>
-                  ))}
+              {/* Fiche GTA : en-tête, résumé en 4 cartes, puis un onglet à la fois (D31). */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="font-display text-2xl leading-tight">
+                    {personneAffichee.prenom} {personneAffichee.nom}
+                    {personneAffichee.id === moi.id && (
+                      <span className="ml-2 text-base text-muted-foreground">(moi)</span>
+                    )}
+                  </h2>
+                  <p className="text-sm text-muted-foreground">
+                    {personneAffichee.intitulePoste} ·{" "}
+                    {libelleService(personneAffichee.codeService)}
+                  </p>
                 </div>
-                <div className="flex items-center gap-1">
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    onClick={() => deplacer(-1)}
-                    aria-label="Période précédente"
-                  >
-                    <ChevronLeft />
-                  </Button>
-                  <span
-                    className="min-w-20 px-1 text-center font-display text-xl whitespace-nowrap"
-                    aria-live="polite"
-                  >
-                    {titreCalendrier}
-                  </span>
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    onClick={() => deplacer(1)}
-                    aria-label="Période suivante"
-                  >
-                    <ChevronRight />
-                  </Button>
-                  {dateRef !== aujourdhui && (
-                    <Button variant="ghost" size="sm" onClick={() => setDateRef(aujourdhui)}>
-                      Aujourd'hui
+                <div className="flex flex-wrap items-center gap-2">
+                  {voitPlusieurs && (
+                    <label className="flex items-center gap-2 text-sm">
+                      Personne
+                      <select
+                        className="h-9 max-w-64 rounded-md border border-input bg-card px-2"
+                        value={personneAffichee.id}
+                        onChange={(e) => {
+                          setIdPersonne(e.target.value);
+                          setSelection(null);
+                        }}
+                      >
+                        {visibles.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.prenom} {p.nom}
+                            {p.id === moi.id ? " (moi)" : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  {!petitEcran && peutSaisirPour(utilisateur, personneAffichee) && (
+                    <Button onClick={() => poserAbsence(personneAffichee)}>
+                      <Plus /> Poser une absence
                     </Button>
                   )}
                 </div>
-                {voitPlusieurs && (
-                  <label className="flex items-center gap-2 text-sm">
-                    Personne
-                    <select
-                      className="h-9 max-w-64 rounded-md border border-input bg-card px-2"
-                      value={personneAffichee.id}
-                      onChange={(e) => {
-                        setIdPersonne(e.target.value);
-                        setSelection(null);
-                      }}
-                    >
-                      {visibles.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.prenom} {p.nom}
-                          {p.id === moi.id ? " (moi)" : ""}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
               </div>
-              <Soldes
-                personne={personneAffichee}
+
+              <ResumeFiche
                 compteurs={compteursDe(personneAffichee)}
-                absences={absencesDe(personneAffichee.id)}
-                annee={annee}
-                aujourdhui={aujourdhui}
-                peutAjuster={estAdministrateur(utilisateur)}
-                onAjuster={(c) => {
-                  modifier((d) => ({
-                    ...d,
-                    compteurs: { ...d.compteurs, [personneAffichee.id]: c },
-                    // Journal des compteurs (D27) : ajustement manuel par un RH.
-                    journalCompteurs: [
-                      ...d.journalCompteurs,
-                      ...changementsCompteurs(
-                        d.compteurs[personneAffichee.id] ?? compteursInitiaux(personneAffichee),
-                        c,
-                        {
-                          le: new Date().toISOString(),
-                          par: utilisateur.id,
-                          idCollaborateur: personneAffichee.id,
-                          origine: "AJUSTEMENT_RH",
-                          reference: "Ajustement manuel des compteurs",
-                        },
-                      ),
-                    ],
-                  }));
-                  toast.success(
-                    `Compteurs de ${personneAffichee.prenom} ${personneAffichee.nom} ajustés`,
-                  );
-                }}
-              />
-              <VueCalendrier
-                echelle={echelle}
-                dateRef={dateRef}
+                soldes={soldesDe(personneAffichee)}
                 absences={absencesVisibles.filter((a) => a.idCollaborateur === personneAffichee.id)}
                 aujourdhui={aujourdhui}
-                selection={selection?.idPersonne === personneAffichee.id ? selection : null}
-                onClicJour={(jour) => clicJour(personneAffichee, jour)}
+                tauxTempsTravail={personneAffichee.tauxTempsTravail}
+                onOuvrir={setOngletFiche}
               />
-              <HistoriqueAbsences
-                personne={personneAffichee}
-                absences={absencesVisibles}
-                aujourdhui={aujourdhui}
-                nomDe={(id) => {
-                  const c = parId(id);
-                  return c ? `${c.prenom} ${c.nom}` : id;
-                }}
-              />
+
+              <div
+                className="grid grid-cols-4 border-b border-border sm:flex sm:gap-1"
+                role="tablist"
+                aria-label="Fiche GTA"
+              >
+                {ONGLETS_FICHE.map((o) => (
+                  <button
+                    key={o.valeur}
+                    type="button"
+                    role="tab"
+                    aria-selected={ongletFiche === o.valeur}
+                    onClick={() => setOngletFiche(o.valeur)}
+                    className={cn(
+                      "-mb-px min-w-0 truncate border-b-2 px-1 py-2 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:px-3 sm:text-sm",
+                      ongletFiche === o.valeur
+                        ? "border-primary text-foreground"
+                        : "border-transparent text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {o.libelle}
+                  </button>
+                ))}
+              </div>
+
+              {ongletFiche === "calendrier" && (
+                <>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div
+                      className="flex rounded-md border border-input p-0.5"
+                      role="group"
+                      aria-label="Affichage"
+                    >
+                      {ECHELLES.map((e) => (
+                        <Button
+                          key={e.valeur}
+                          size="sm"
+                          variant={echelle === e.valeur ? "default" : "ghost"}
+                          aria-pressed={echelle === e.valeur}
+                          onClick={() => setEchelle(e.valeur)}
+                        >
+                          {e.libelle}
+                        </Button>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <Button
+                        variant="outline"
+                        size="icon"
+                        onClick={() => deplacer(-1)}
+                        aria-label="Période précédente"
+                      >
+                        <ChevronLeft />
+                      </Button>
+                      <span
+                        className="min-w-20 px-1 text-center font-display text-xl whitespace-nowrap"
+                        aria-live="polite"
+                      >
+                        {titreCalendrier}
+                      </span>
+                      <Button
+                        variant="outline"
+                        size="icon"
+                        onClick={() => deplacer(1)}
+                        aria-label="Période suivante"
+                      >
+                        <ChevronRight />
+                      </Button>
+                      {dateRef !== aujourdhui && (
+                        <Button variant="ghost" size="sm" onClick={() => setDateRef(aujourdhui)}>
+                          Aujourd'hui
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                  <VueCalendrier
+                    echelle={echelle}
+                    dateRef={dateRef}
+                    absences={absencesVisibles.filter(
+                      (a) => a.idCollaborateur === personneAffichee.id,
+                    )}
+                    aujourdhui={aujourdhui}
+                    selection={selection?.idPersonne === personneAffichee.id ? selection : null}
+                    onClicJour={(jour) => clicJour(personneAffichee, jour)}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Cliquez sur un jour pour commencer une absence, puis sur le dernier jour ; ou
+                    utilisez « Poser une absence ».
+                  </p>
+                </>
+              )}
+
+              {ongletFiche === "demandes" &&
+                (personneAffichee.id === moi.id ? (
+                  blocMesDemandes
+                ) : (
+                  <section className="surface space-y-3 p-4">
+                    <p className="eyebrow">Demandes de {personneAffichee.prenom}</p>
+                    {absencesVisibles
+                      .filter(
+                        (a) =>
+                          a.idCollaborateur === personneAffichee.id &&
+                          (a.statut === "EN_ATTENTE" || a.dateFin >= aujourdhui),
+                      )
+                      .sort((a, b) => a.dateDebut.localeCompare(b.dateDebut))
+                      .map((a) => (
+                        <LigneAbsence key={a.id} a={a} />
+                      ))}
+                    {!absencesVisibles.some(
+                      (a) =>
+                        a.idCollaborateur === personneAffichee.id &&
+                        (a.statut === "EN_ATTENTE" || a.dateFin >= aujourdhui),
+                    ) && (
+                      <p className="text-sm text-muted-foreground">
+                        Aucune demande en cours ou à venir.
+                      </p>
+                    )}
+                  </section>
+                ))}
+
+              {ongletFiche === "compteurs" && (
+                <>
+                  <Soldes
+                    personne={personneAffichee}
+                    compteurs={compteursDe(personneAffichee)}
+                    absences={absencesDe(personneAffichee.id)}
+                    annee={annee}
+                    aujourdhui={aujourdhui}
+                    peutAjuster={estAdministrateur(utilisateur)}
+                    onAjuster={(c) => {
+                      modifier((d) => ({
+                        ...d,
+                        compteurs: { ...d.compteurs, [personneAffichee.id]: c },
+                        // Journal des compteurs (D27) : ajustement manuel par un RH.
+                        journalCompteurs: [
+                          ...d.journalCompteurs,
+                          ...changementsCompteurs(
+                            d.compteurs[personneAffichee.id] ?? compteursInitiaux(personneAffichee),
+                            c,
+                            {
+                              le: new Date().toISOString(),
+                              par: utilisateur.id,
+                              idCollaborateur: personneAffichee.id,
+                              origine: "AJUSTEMENT_RH",
+                              reference: "Ajustement manuel des compteurs",
+                            },
+                          ),
+                        ],
+                      }));
+                      toast.success(
+                        `Compteurs de ${personneAffichee.prenom} ${personneAffichee.nom} ajustés`,
+                      );
+                    }}
+                  />
+                  <SuiviCompteurs
+                    key={`suivi-${personneAffichee.id}`}
+                    personne={personneAffichee}
+                    absences={absencesVisibles.filter(
+                      (a) => a.idCollaborateur === personneAffichee.id,
+                    )}
+                    aujourdhui={aujourdhui}
+                  />
+                </>
+              )}
+
+              {ongletFiche === "historique" && (
+                <HistoriqueAbsences
+                  personne={personneAffichee}
+                  absences={absencesVisibles}
+                  aujourdhui={aujourdhui}
+                  nomDe={(id) => {
+                    const c = parId(id);
+                    return c ? `${c.prenom} ${c.nom}` : id;
+                  }}
+                />
+              )}
             </>
           )}
           <details className="surface p-5">
@@ -801,208 +1049,141 @@ function EspaceAbsences() {
           </details>
         </div>
 
-        <aside
-          className="space-y-4 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:self-start lg:overflow-y-auto lg:pr-1"
-          aria-label="Demandes"
-        >
-          {selection && personneSelection && (
-            <FormulaireAbsence
-              key={`${selection.idPersonne}-${selection.debut}-${selection.fin}`}
-              pour={personneSelection}
-              auteur={utilisateur}
-              soldes={soldesDe(personneSelection)}
-              sesAbsences={absencesDe(personneSelection.id)}
-              debut={selection.debut}
-              fin={selection.fin}
-              attendFin={attendFin}
-              onFermer={() => {
-                setSelection(null);
-                setAttendFin(false);
-              }}
-              onEnregistrer={(absences) => {
-                enregistrerAbsences(absences);
-                setSelection(null);
-                setAttendFin(false);
-              }}
-            />
-          )}
-          {/* Suivi mensuel des compteurs de la personne affichée (colonne de droite). */}
-          {vueActive === "individuel" && (
-            <SuiviCompteurs
-              key={`suivi-${personneAffichee.id}`}
-              personne={personneAffichee}
-              absences={absencesVisibles.filter((a) => a.idCollaborateur === personneAffichee.id)}
-              aujourdhui={aujourdhui}
-            />
-          )}
+        {colonneDroite && (
+          <aside
+            className="space-y-4 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:self-start lg:overflow-y-auto lg:pr-1"
+            aria-label="Demandes"
+          >
+            {!petitEcran && selection && personneSelection && formulaire}
 
-          {aTraiter.length > 0 && (
-            <section
-              className={cn(
-                "surface space-y-3 p-4",
-                aTraiter.some((a) => nonLues.has(cleNotification(a))) &&
-                  "ring-2 ring-primary ring-offset-2",
-              )}
-              aria-label="Demandes à traiter"
-            >
-              <p className="eyebrow flex items-center gap-2">
-                Demandes à valider ({aTraiter.length})
-                {aTraiter.some((a) => nonLues.has(cleNotification(a))) && (
-                  <span className="rounded-full bg-primary px-2 py-0.5 text-[0.65rem] text-primary-foreground normal-case tracking-normal">
-                    Nouveau
-                  </span>
+            {aTraiter.length > 0 && (
+              <section
+                className={cn(
+                  "surface space-y-3 p-4",
+                  aTraiter.some((a) => nonLues.has(cleNotification(a))) &&
+                    "ring-2 ring-primary ring-offset-2",
                 )}
-              </p>
-              {aTraiter.map((a) => {
-                const demandeur = parId(a.idCollaborateur)!;
-                const delegation = delegationUtilisee(utilisateur, demandeur, actives);
-                return (
-                  <DemandeATraiter
-                    key={a.id}
-                    a={a}
-                    demandeur={demandeur}
-                    soldes={soldesDe(demandeur)}
-                    nouvelle={nonLues.has(cleNotification(a))}
-                    parDelegationDe={delegation ? parId(delegation.idManager) : undefined}
-                    onValider={() => {
-                      if (!peutTraiter(utilisateur, demandeur)) {
-                        toast.error("Action non autorisée");
-                        return;
-                      }
-                      const r = valider(a, {
-                        soldes: soldesDe(demandeur),
-                        autresAbsences: absencesDe(demandeur.id),
-                        par: utilisateur.id,
-                        le: new Date().toISOString(),
-                      });
-                      if (!r.ok) {
-                        toast.error(r.erreur);
-                        return;
-                      }
-                      enregistrerAbsences([r.valeur.absence]);
-                      toast.success(`Demande de ${demandeur.prenom} ${demandeur.nom} validée`);
-                    }}
-                    onRefuser={(motif) => {
-                      if (!peutTraiter(utilisateur, demandeur)) {
-                        toast.error("Action non autorisée");
-                        return;
-                      }
-                      const r = refuser(a, {
-                        motif,
-                        par: utilisateur.id,
-                        le: new Date().toISOString(),
-                      });
-                      if (!r.ok) {
-                        toast.error(r.erreur);
-                        return;
-                      }
-                      majAbsence(r.valeur);
-                      toast.success("Demande refusée");
-                    }}
-                  />
-                );
-              })}
-            </section>
-          )}
-
-          <GestionDelegations
-            key={`delegations-${utilisateur.id}`}
-            utilisateur={utilisateur}
-            collaborateurs={collaborateurs}
-            absences={donnees.absences}
-            delegations={donnees.delegations}
-            parDefaut={donnees.delegationsParDefaut}
-            actives={actives}
-            aujourdhui={aujourdhui}
-            onAjouter={(dl) => modifier((d) => ({ ...d, delegations: [...d.delegations, dl] }))}
-            onSupprimer={(id) =>
-              modifier((d) => ({ ...d, delegations: d.delegations.filter((x) => x.id !== id) }))
-            }
-            onParDefaut={(idManager, idDelegataire) =>
-              modifier((d) => ({
-                ...d,
-                delegationsParDefaut: { ...d.delegationsParDefaut, [idManager]: idDelegataire },
-              }))
-            }
-          />
-
-          <section className="surface space-y-3 p-4">
-            <p className="eyebrow">Mes demandes</p>
-            {absencesDe(moi.id).length === 0 && (
-              <p className="text-sm text-muted-foreground">Aucune demande.</p>
+                aria-label="Demandes à traiter"
+              >
+                <p className="eyebrow flex items-center gap-2">
+                  Demandes à valider ({aTraiter.length})
+                  {aTraiter.some((a) => nonLues.has(cleNotification(a))) && (
+                    <span className="rounded-full bg-primary px-2 py-0.5 text-[0.65rem] text-primary-foreground normal-case tracking-normal">
+                      Nouveau
+                    </span>
+                  )}
+                </p>
+                {aTraiter.map((a) => {
+                  const demandeur = parId(a.idCollaborateur)!;
+                  const delegation = delegationUtilisee(utilisateur, demandeur, actives);
+                  return (
+                    <DemandeATraiter
+                      key={a.id}
+                      a={a}
+                      demandeur={demandeur}
+                      soldes={soldesDe(demandeur)}
+                      nouvelle={nonLues.has(cleNotification(a))}
+                      parDelegationDe={delegation ? parId(delegation.idManager) : undefined}
+                      onValider={() => {
+                        if (!peutTraiter(utilisateur, demandeur)) {
+                          toast.error("Action non autorisée");
+                          return;
+                        }
+                        const r = valider(a, {
+                          soldes: soldesDe(demandeur),
+                          autresAbsences: absencesDe(demandeur.id),
+                          par: utilisateur.id,
+                          le: new Date().toISOString(),
+                        });
+                        if (!r.ok) {
+                          toast.error(r.erreur);
+                          return;
+                        }
+                        enregistrerAbsences([r.valeur.absence]);
+                        toast.success(`Demande de ${demandeur.prenom} ${demandeur.nom} validée`);
+                      }}
+                      onRefuser={(motif) => {
+                        if (!peutTraiter(utilisateur, demandeur)) {
+                          toast.error("Action non autorisée");
+                          return;
+                        }
+                        const r = refuser(a, {
+                          motif,
+                          par: utilisateur.id,
+                          le: new Date().toISOString(),
+                        });
+                        if (!r.ok) {
+                          toast.error(r.erreur);
+                          return;
+                        }
+                        majAbsence(r.valeur);
+                        toast.success("Demande refusée");
+                      }}
+                    />
+                  );
+                })}
+              </section>
             )}
-            {[...absencesDe(moi.id)].reverse().map((a) => (
-              <LigneAbsence
-                key={a.id}
-                a={a}
-                nouvelle={
-                  nonLues.has(cleNotification(a)) &&
-                  a.idCollaborateur === moi.id &&
-                  a.statut !== "EN_ATTENTE"
-                }
-                actions={
-                  <>
-                    {nonLues.has(cleNotification(a)) && a.statut !== "EN_ATTENTE" && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => marquerLues([cleNotification(a)])}
-                      >
-                        Marquer comme lu
-                      </Button>
-                    )}
-                    {a.statut === "BROUILLON" && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => {
-                          const r = envoyer(a, {
-                            soldes: soldesDe(moi),
-                            autresAbsences: absencesDe(moi.id),
-                            le: new Date().toISOString(),
-                          });
-                          if (!r.ok) {
-                            toast.error(r.erreur);
-                            return;
-                          }
-                          majAbsence(r.valeur);
-                          toast.success(
-                            r.valeur.statut === "VALIDEE"
-                              ? "Télétravail enregistré (validé automatiquement)"
-                              : "Demande envoyée pour validation",
-                          );
-                        }}
-                      >
-                        Envoyer
-                      </Button>
-                    )}
-                    {(a.statut === "BROUILLON" ||
-                      a.statut === "EN_ATTENTE" ||
-                      (a.statut === "VALIDEE" &&
-                        estValideAutomatiquement(a.type) &&
-                        a.dateDebut >= aujourdhui)) && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => {
-                          const r = annulerParDemandeur(a, aujourdhui);
-                          if (!r.ok) {
-                            toast.error(r.erreur);
-                            return;
-                          }
-                          majAbsence(r.valeur);
-                        }}
-                      >
-                        Annuler
-                      </Button>
-                    )}
-                  </>
-                }
-              />
-            ))}
-          </section>
-        </aside>
+
+            <GestionDelegations
+              key={`delegations-${utilisateur.id}`}
+              utilisateur={utilisateur}
+              collaborateurs={collaborateurs}
+              absences={donnees.absences}
+              delegations={donnees.delegations}
+              parDefaut={donnees.delegationsParDefaut}
+              actives={actives}
+              aujourdhui={aujourdhui}
+              onAjouter={(dl) => modifier((d) => ({ ...d, delegations: [...d.delegations, dl] }))}
+              onSupprimer={(id) =>
+                modifier((d) => ({ ...d, delegations: d.delegations.filter((x) => x.id !== id) }))
+              }
+              onParDefaut={(idManager, idDelegataire) =>
+                modifier((d) => ({
+                  ...d,
+                  delegationsParDefaut: { ...d.delegationsParDefaut, [idManager]: idDelegataire },
+                }))
+              }
+            />
+
+            {vueActive !== "individuel" && blocMesDemandes}
+          </aside>
+        )}
       </div>
+
+      {petitEcran && (
+        <Sheet
+          open={!!selection && !!personneSelection}
+          onOpenChange={(ouvert) => {
+            if (!ouvert) {
+              setSelection(null);
+              setAttendFin(false);
+            }
+          }}
+        >
+          <SheetContent side="bottom" className="max-h-[90vh] overflow-y-auto">
+            <SheetTitle className="sr-only">Nouvelle saisie</SheetTitle>
+            <SheetDescription className="sr-only">
+              Choisissez le type et les dates, puis enregistrez.
+            </SheetDescription>
+            {formulaire}
+          </SheetContent>
+        </Sheet>
+      )}
+
+      {/* Sur téléphone : bouton flottant toujours accessible. */}
+      {petitEcran &&
+        vueActive === "individuel" &&
+        !selection &&
+        peutSaisirPour(utilisateur, personneAffichee) && (
+          <Button
+            className="fixed right-4 bottom-4 z-30 rounded-full shadow-lg"
+            size="lg"
+            onClick={() => poserAbsence(personneAffichee)}
+          >
+            <Plus /> Poser une absence
+          </Button>
+        )}
     </div>
   );
 }
